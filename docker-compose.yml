@@ -1,6 +1,7 @@
 services:
   yt-cipher:
-    image: ghcr.io/kikkia/yt-cipher:master
+    # Pinned digest. If YouTube changes its player and the cipher breaks, pull a newer :master and pin its digest here.
+    image: ghcr.io/kikkia/yt-cipher:master@sha256:0e4b6dded97558c28421fcb592afffa5b2b27718f8a2c15c1f95c3cc46f98eb3
     container_name: adacord-yt-cipher
     restart: unless-stopped
     environment:

@@ -115,7 +115,7 @@ YouTube is stricter with datacenter IP addresses than with home connections. If 
 
 ### Optional playback watchdog
 
-Lavalink's healthcheck only proves that its HTTP server is up. The watchdog goes further: once a minute it runs a YouTube search through Lavalink and opens a short media sample from up to three results, which catches the case where search still works but every stream fails. After three failed probes in a row it restarts `yt-cipher`, Lavalink, and the bot.
+Lavalink's healthcheck only proves that its HTTP server is up. The watchdog goes further: once a minute it runs a YouTube search through Lavalink and opens a short media sample from up to three results, which catches the case where search still works but every stream fails. After three failed probes in a row it restarts `yt-cipher`, Lavalink, and the bot. If playback still fails after a restart, it waits 10 minutes before the next one and doubles that wait after each restart that doesn't help, up to an hour; a passing probe resets it. Some faults, such as a broken cipher image, need an update rather than a restart.
 
 ```env
 COMPOSE_PROFILES=watchdog
@@ -138,6 +138,8 @@ docker compose up -d
 ```
 
 `git pull` brings in Compose and Lavalink config changes; `docker compose pull` fetches the new bot image. Your `.env` and `./data` are untracked and stay as they are.
+
+The `yt-cipher` image is pinned to a digest in `docker-compose.yml`, so it only changes when that pin does. When YouTube changes its player and the cipher breaks, pull the newer upstream image and pin its digest; see [docs/deploy.md](docs/deploy.md#youtube-remote-cipher).
 
 ## Privacy
 
