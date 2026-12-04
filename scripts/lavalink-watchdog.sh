@@ -11,8 +11,15 @@ set -eu
 : "${LAVALINK_WATCHDOG_RESTART_CONTAINERS:=adacord-yt-cipher adacord-lavalink adacord-bot}"
 : "${LAVALINK_WATCHDOG_STREAM_CANDIDATES:=3}"
 : "${LAVALINK_WATCHDOG_STREAM_SAMPLE_BYTES:=1024}"
+: "${LAVALINK_WATCHDOG_BACKOFF_INITIAL:=600}"
+: "${LAVALINK_WATCHDOG_BACKOFF_MAX:=3600}"
 
 failures=0
+# Seconds to wait after a restart before the next one; doubles while restarts
+# do not bring back a passing probe, and resets once one passes.
+restart_backoff=0
+next_restart_at=0
+backoff_logged=false
 
 log() {
   printf '%s %s\n' "$(date -Iseconds)" "$*"
@@ -102,13 +109,48 @@ probe_lavalink() {
   return 1
 }
 
+now() {
+  date +%s
+}
+
 restart_music_stack() {
   log "Restarting music stack after $failures failed playback probes"
   for container in $LAVALINK_WATCHDOG_RESTART_CONTAINERS; do
     docker restart "$container" >/dev/null || log "Could not restart $container"
   done
   failures=0
+  backoff_logged=false
+  if [ "$restart_backoff" -eq 0 ]; then
+    restart_backoff="$LAVALINK_WATCHDOG_BACKOFF_INITIAL"
+  else
+    restart_backoff=$((restart_backoff * 2))
+  fi
+  if [ "$restart_backoff" -gt "$LAVALINK_WATCHDOG_BACKOFF_MAX" ]; then
+    restart_backoff="$LAVALINK_WATCHDOG_BACKOFF_MAX"
+  fi
+  next_restart_at=$(($(now) + restart_backoff))
   sleep "$LAVALINK_WATCHDOG_START_PERIOD"
+}
+
+handle_probe_failure() {
+  failures=$((failures + 1))
+  if [ "$failures" -lt "$LAVALINK_WATCHDOG_FAILURES" ]; then
+    log "Lavalink playback probe failure $failures/$LAVALINK_WATCHDOG_FAILURES"
+    return
+  fi
+
+  wait_seconds=$((next_restart_at - $(now)))
+  if [ "$wait_seconds" -le 0 ]; then
+    log "Lavalink playback probe failure $failures/$LAVALINK_WATCHDOG_FAILURES"
+    restart_music_stack
+    return
+  fi
+
+  if [ "$backoff_logged" = false ]; then
+    log "Restart did not fix playback; backing off ${restart_backoff}s between restarts (max ${LAVALINK_WATCHDOG_BACKOFF_MAX}s) until a probe passes"
+    backoff_logged=true
+  fi
+  log "Lavalink playback probe failure $failures, next restart in ${wait_seconds}s"
 }
 
 log "Starting Lavalink playback watchdog"
@@ -116,16 +158,15 @@ sleep "$LAVALINK_WATCHDOG_START_PERIOD"
 
 while :; do
   if probe_lavalink; then
-    if [ "$failures" -gt 0 ]; then
-      log "Lavalink playback probe recovered"
+    if [ "$failures" -gt 0 ] || [ "$restart_backoff" -gt 0 ]; then
+      log "Lavalink playback probe recovered; restart backoff reset"
     fi
     failures=0
+    restart_backoff=0
+    next_restart_at=0
+    backoff_logged=false
   else
-    failures=$((failures + 1))
-    log "Lavalink playback probe failure $failures/$LAVALINK_WATCHDOG_FAILURES"
-    if [ "$failures" -ge "$LAVALINK_WATCHDOG_FAILURES" ]; then
-      restart_music_stack
-    fi
+    handle_probe_failure
   fi
 
   sleep "$LAVALINK_WATCHDOG_INTERVAL"

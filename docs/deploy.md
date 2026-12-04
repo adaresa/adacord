@@ -57,7 +57,7 @@ docker compose up -d --no-deps bot
 
 The `.env` file and `./data` directory are untracked, so configuration and playback recovery state remain on the server across deploys.
 
-Lavalink configuration updates interrupt active audio, so schedule those releases between listening sessions. Ordinary bot updates leave Lavalink and the cipher running. Deployments do not prune shared Docker images.
+Lavalink configuration updates interrupt active audio, so schedule those releases between listening sessions. Ordinary bot updates leave Lavalink and the cipher running. The workflow does not apply changes to the `yt-cipher` pin or the watchdog script. Apply those by hand: `docker compose up -d yt-cipher` for a new pin, and `docker compose up -d --force-recreate watchdog` for the script, which is bind-mounted, so Compose does not see it change. Deployments do not prune shared Docker images.
 
 The YouTube plugin is pinned to upstream commit `f45bbb7aebfcbc1c553769e04af6cd43afa8b7c3`, which fixes premature EOF when YouTube omits the total content length ([upstream #235](https://github.com/lavalink-devs/youtube-source/pull/235)). Version 1.18.2 can stop valid tracks at the first byte-range boundary, including immediately after seeking. Before replacing this pin, verify actual decoding past that boundary and through the end of the track; a metadata lookup or short stream sample does not cover this failure.
 
@@ -112,6 +112,15 @@ If Lavalink logs `Must find sig function`, confirm the cipher service is running
 docker compose ps yt-cipher
 docker compose logs --tail=80 yt-cipher
 ```
+
+The cipher image is pinned to a digest in `docker-compose.yml`, so a moving upstream tag cannot change it unnoticed. YouTube changes its player script from time to time, and an old cipher can then fail on every stream (the cipher logs JavaScript errors and Lavalink's stream requests return 500). To update, pull the newest upstream image and read its digest:
+
+```bash
+docker pull ghcr.io/kikkia/yt-cipher:master
+docker image inspect ghcr.io/kikkia/yt-cipher:master --format '{{json .RepoDigests}}'
+```
+
+Put that digest in the `yt-cipher` service's `image:` line, commit it, and recreate only the cipher on the server with `docker compose up -d yt-cipher`. The Deploy workflow updates only the bot and, when its config changes, Lavalink.
 
 ## Checking the Server
 
